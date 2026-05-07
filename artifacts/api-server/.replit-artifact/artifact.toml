@@ -10,7 +10,7 @@ name = "API Server"
 paths = ["/"]
 
 [services.development]
-run = "uvicorn main:app --host 0.0.0.0 --port 5000"
+run = "uvicorn main:app --host 0.0.0.0 --port 5000 --app-dir /home/runner/workspace"
 
 [services.production]
 
@@ -18,7 +18,7 @@ run = "uvicorn main:app --host 0.0.0.0 --port 5000"
 args = ["pip", "install", "-r", "requirements.txt"]
 
 [services.production.run]
-args = ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "5000"]
+args = ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "5000", "--app-dir", "/home/runner/workspace"]
 
 [services.production.run.env]
 PORT = "5000"
