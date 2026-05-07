@@ -86,11 +86,11 @@ def pattern_check(reg):
     conn.close()
     return s
 
-@app.get("/api/health")
+@app.get("/health")
 def health():
     return {"status": "ok", "version": "1.0.0"}
 
-@app.post("/api/evaluate")
+@app.post("/evaluate")
 async def evaluate(reg: Registration):
     pre = pre_check(reg)
     patterns = pattern_check(reg)
@@ -156,7 +156,7 @@ async def evaluate(reg: Registration):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.get("/api/history")
+@app.get("/history")
 def history():
     conn = sqlite3.connect("registrations.db")
     rows = conn.execute("SELECT * FROM evaluations ORDER BY created_at DESC LIMIT 20").fetchall()
