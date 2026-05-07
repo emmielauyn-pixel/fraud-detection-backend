@@ -63,6 +63,29 @@ def pre_check(reg):
         s.append("Answer too short")
     return s
 
+def pattern_check(reg):
+    s = []
+    conn = sqlite3.connect("registrations.db")
+    if reg.email:
+        count = conn.execute("SELECT COUNT(*) FROM evaluations WHERE email=?", (reg.email,)).fetchone()[0]
+        if count > 0:
+            s.append("Email seen {} time(s) before".format(count))
+        domain = reg.email.split("@")[1].lower() if "@" in reg.email else ""
+        if domain:
+            domain_count = conn.execute("SELECT COUNT(*) FROM evaluations WHERE email LIKE ?", ("%@"+domain,)).fetchone()[0]
+            if domain_count >= 3:
+                s.append("Domain {} used {} times across registrations".format(domain, domain_count))
+    if reg.name:
+        name_count = conn.execute("SELECT COUNT(*) FROM evaluations WHERE LOWER(name)=?", (reg.name.strip().lower(),)).fetchone()[0]
+        if name_count > 0:
+            s.append("Name seen {} time(s) before".format(name_count))
+    if reg.phone:
+        phone_count = conn.execute("SELECT COUNT(*) FROM evaluations WHERE phone=?", (reg.phone,)).fetchone()[0]
+        if phone_count > 0:
+            s.append("Phone number seen {} time(s) before".format(phone_count))
+    conn.close()
+    return s
+
 @app.get("/health")
 def health():
     return {"status": "ok", "version": "1.0.0"}
@@ -70,6 +93,8 @@ def health():
 @app.post("/evaluate")
 async def evaluate(reg: Registration):
     pre = pre_check(reg)
+    patterns = pattern_check(reg)
+    all_signals = pre + patterns
     try:
         fields = [k for k, v in reg.dict().items() if v]
     except Exception:
@@ -92,7 +117,7 @@ async def evaluate(reg: Registration):
         reg.company or "NOT PROVIDED",
         reg.job_title or "NOT PROVIDED",
         reg.answers or "NOT PROVIDED",
-        pre if pre else "None"
+        all_signals if all_signals else "None"
     )
     try:
         response = client.chat.completions.create(
@@ -110,9 +135,11 @@ async def evaluate(reg: Registration):
         end = raw.rfind("}") + 1
         raw = raw[start:end]
         result = json.loads(raw)
-        result["signals"] = list(set(pre + result.get("signals", [])))
+        result["signals"] = list(set(all_signals + result.get("signals", [])))
+        result["pattern_signals"] = patterns
         result["audit_trail"] = {
             "rule_signals": pre,
+            "pattern_signals": patterns,
             "model": "deepseek-v4-flash",
             "fields_provided": fields,
             "evaluated_at": datetime.utcnow().isoformat() + "Z"
