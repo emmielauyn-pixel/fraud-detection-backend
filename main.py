@@ -260,7 +260,7 @@ async def evaluate(reg: Registration):
     )
     try:
         response = client.chat.completions.create(
-            model="deepseek-chat",
+            model="deepseek-v4-flash-官价按量计费",
             messages=[{"role": "user", "content": prompt}],
             temperature=0.2
         )
