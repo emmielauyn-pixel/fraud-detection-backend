@@ -260,7 +260,7 @@ async def evaluate(reg: Registration):
     )
     try:
         response = client.chat.completions.create(
-            model="deepseek-v4-flash",
+            model="deepseek-chat",
             messages=[{"role": "user", "content": prompt}],
             temperature=0.2
         )
@@ -301,7 +301,7 @@ async def evaluate(reg: Registration):
             "score_boost_applied": score_boost,
             "base_score": base_score,
             "adjusted_score": adjusted_score,
-            "model": "deepseek-v4-flash",
+            "model": "deepseek-chat",
             "fields_provided": fields,
             "evaluated_at": datetime.utcnow().isoformat() + "Z"
         }
