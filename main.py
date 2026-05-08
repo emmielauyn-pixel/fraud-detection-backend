@@ -41,6 +41,16 @@ class Registration(BaseModel):
 
 DISPOSABLE = {"mailinator.com","guerrillamail.com","10minutemail.com","tempmail.com","throwaway.email","yopmail.com"}
 
+WHITELISTED_DOMAINS = {
+    "gmail.com", "googlemail.com",
+    "yahoo.com", "yahoo.co.uk", "yahoo.com.hk",
+    "hotmail.com", "outlook.com", "live.com", "msn.com",
+    "icloud.com", "me.com", "mac.com",
+    "protonmail.com", "proton.me",
+    "qq.com", "163.com", "126.com",
+    "hotmail.co.uk", "hotmail.com.hk",
+}
+
 def pre_check(reg):
     s = []
     if reg.email:
@@ -71,7 +81,7 @@ def pattern_check(reg):
         if count > 0:
             s.append("Email seen {} time(s) before".format(count))
         domain = reg.email.split("@")[1].lower() if "@" in reg.email else ""
-        if domain:
+        if domain and domain not in WHITELISTED_DOMAINS:
             domain_count = conn.execute("SELECT COUNT(*) FROM evaluations WHERE email LIKE ?", ("%@"+domain,)).fetchone()[0]
             if domain_count >= 3:
                 s.append("Domain {} used {} times across registrations".format(domain, domain_count))
