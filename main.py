@@ -51,6 +51,17 @@ WHITELISTED_DOMAINS = {
     "hotmail.co.uk", "hotmail.com.hk",
 }
 
+def _phone_digits(phone: str) -> str:
+    """Strip all formatting from a phone string and return only the digit characters."""
+    return "".join(c for c in phone if c.isdigit())
+
+def _is_sequential(digits: str) -> bool:
+    """Return True if all digits form a strictly ascending or descending run."""
+    if len(digits) < 2:
+        return False
+    diffs = [int(digits[i + 1]) - int(digits[i]) for i in range(len(digits) - 1)]
+    return all(d == 1 for d in diffs) or all(d == -1 for d in diffs)
+
 def pre_check(reg):
     s = []
     if reg.email:
@@ -71,6 +82,22 @@ def pre_check(reg):
             s.append("Generic placeholder name")
     if reg.answers and len(reg.answers.strip()) < 5:
         s.append("Answer too short")
+
+    # Phone checks
+    if not reg.phone or not reg.phone.strip():
+        s.append("No phone number provided — identity partially unverifiable")
+    else:
+        digits = _phone_digits(reg.phone)
+        if len(digits) < 7:
+            s.append("Phone number too short to be valid")
+        elif len(digits) > 15:
+            s.append("Phone number format invalid")
+        else:
+            if len(set(digits)) == 1:
+                s.append("Phone number appears fabricated")
+            elif _is_sequential(digits):
+                s.append("Phone number appears fabricated")
+
     return s
 
 def pattern_check(reg):
@@ -91,8 +118,8 @@ def pattern_check(reg):
             s.append("Name seen {} time(s) before".format(name_count))
     if reg.phone:
         phone_count = conn.execute("SELECT COUNT(*) FROM evaluations WHERE phone=?", (reg.phone,)).fetchone()[0]
-        if phone_count > 0:
-            s.append("Phone number seen {} time(s) before".format(phone_count))
+        if phone_count >= 3:
+            s.append("Phone number linked to {} prior registrations".format(phone_count))
     conn.close()
     return s
 
