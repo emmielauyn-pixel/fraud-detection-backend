@@ -86,6 +86,105 @@ def pattern_check(reg):
     conn.close()
     return s
 
+def history_check(reg):
+    """
+    Threshold-based repeat registration detection.
+    Returns:
+      signals        – list of high-risk signal strings
+      score_boost    – extra points to add to the AI score
+      enforce_min    – minimum label to enforce regardless of score ("" = no enforcement)
+      repeat_count   – max prior appearances for this identity (email or phone)
+      summary        – one-line audit description
+    """
+    signals = []
+    score_boost = 0
+    enforce_min = ""
+    email_count = 0
+    phone_count = 0
+    name_company_count = 0
+
+    conn = sqlite3.connect("registrations.db")
+
+    if reg.email:
+        email_count = conn.execute(
+            "SELECT COUNT(*) FROM evaluations WHERE email=?", (reg.email,)
+        ).fetchone()[0]
+
+        if email_count >= 20:
+            score_boost = max(score_boost, 35)
+            enforce_min = _escalate_min(enforce_min, "manual_review")
+            signals.append(
+                "Abnormal registration volume detected — possible bot or scraper "
+                "(email seen {} times)".format(email_count)
+            )
+        elif email_count >= 10:
+            score_boost = max(score_boost, 20)
+            enforce_min = _escalate_min(enforce_min, "manual_review")
+            signals.append(
+                "High-frequency registrant: this email has registered {} times".format(email_count)
+            )
+        elif email_count >= 5:
+            signals.append(
+                "High-frequency registrant: this email has registered {} times".format(email_count)
+            )
+
+    if reg.phone:
+        phone_count = conn.execute(
+            "SELECT COUNT(*) FROM evaluations WHERE phone=?", (reg.phone,)
+        ).fetchone()[0]
+
+        if phone_count >= 20:
+            score_boost = max(score_boost, 35)
+            enforce_min = _escalate_min(enforce_min, "manual_review")
+            signals.append(
+                "Abnormal registration volume detected — possible bot or scraper "
+                "(phone seen {} times)".format(phone_count)
+            )
+        elif phone_count >= 10:
+            score_boost = max(score_boost, 20)
+            enforce_min = _escalate_min(enforce_min, "manual_review")
+            signals.append(
+                "High-frequency registrant: this phone has registered {} times".format(phone_count)
+            )
+        elif phone_count >= 5:
+            signals.append(
+                "High-frequency registrant: this phone has registered {} times".format(phone_count)
+            )
+
+    if reg.name and reg.company:
+        name_company_count = conn.execute(
+            "SELECT COUNT(*) FROM evaluations WHERE LOWER(name)=? AND LOWER(company)=?",
+            (reg.name.strip().lower(), reg.company.strip().lower())
+        ).fetchone()[0]
+        if name_company_count > 0:
+            signals.append(
+                "Name + company combination seen {} time(s) before".format(name_company_count)
+            )
+
+    conn.close()
+
+    repeat_count = max(email_count, phone_count)
+    summary = "Historical pattern check: {} prior registration(s) found for this identity".format(repeat_count)
+
+    return signals, score_boost, enforce_min, repeat_count, summary
+
+LABEL_ORDER = ["approve", "likely_approve", "manual_review", "quarantine", "reject", "blacklist"]
+
+def _escalate_min(current, minimum):
+    """Return whichever label is higher risk between current and minimum."""
+    ci = LABEL_ORDER.index(current) if current in LABEL_ORDER else 0
+    mi = LABEL_ORDER.index(minimum) if minimum in LABEL_ORDER else 0
+    return LABEL_ORDER[max(ci, mi)]
+
+def _score_to_label(score):
+    if score <= 25:
+        return "approve"
+    if score <= 50:
+        return "manual_review"
+    if score <= 75:
+        return "quarantine"
+    return "blacklist"
+
 @app.get("/health")
 def health():
     return {"status": "ok", "version": "1.0.0"}
@@ -94,11 +193,14 @@ def health():
 async def evaluate(reg: Registration):
     pre = pre_check(reg)
     patterns = pattern_check(reg)
-    all_signals = pre + patterns
+    history_signals, score_boost, enforce_min, repeat_count, history_summary = history_check(reg)
+    all_signals = pre + patterns + history_signals
+
     try:
         fields = [k for k, v in reg.dict().items() if v]
     except Exception:
         fields = [k for k, v in reg.model_dump().items() if v]
+
     prompt = (
         "You are a fraud detection engine. Return ONLY a JSON object, no markdown, no extra text.\n"
         "Name: {}\n"
@@ -135,20 +237,43 @@ async def evaluate(reg: Registration):
         end = raw.rfind("}") + 1
         raw = raw[start:end]
         result = json.loads(raw)
+
+        # Apply score boost from repeat-registration thresholds
+        base_score = result.get("score", 50)
+        adjusted_score = min(100, base_score + score_boost)
+        result["score"] = adjusted_score
+
+        # Re-derive label from adjusted score, then enforce minimum
+        derived_label = _score_to_label(adjusted_score)
+        final_label = _escalate_min(derived_label, enforce_min)
+        if final_label != derived_label:
+            # Enforce minimum label even if score doesn't reach its threshold
+            result["label"] = final_label
+        else:
+            result["label"] = derived_label
+
         result["signals"] = list(set(all_signals + result.get("signals", [])))
         result["pattern_signals"] = patterns
+        result["history_signals"] = history_signals
+        result["repeat_count"] = repeat_count
         result["audit_trail"] = {
             "rule_signals": pre,
             "pattern_signals": patterns,
+            "history_signals": history_signals,
+            "history_summary": history_summary,
+            "score_boost_applied": score_boost,
+            "base_score": base_score,
+            "adjusted_score": adjusted_score,
             "model": "deepseek-v4-flash",
             "fields_provided": fields,
             "evaluated_at": datetime.utcnow().isoformat() + "Z"
         }
+
         conn = sqlite3.connect("registrations.db")
         conn.execute(
             "INSERT INTO evaluations (name,email,phone,company,job_title,answers,timestamp,score,label,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
             (reg.name, reg.email, reg.phone, reg.company, reg.job_title, reg.answers, reg.timestamp,
-             result.get("score", 50), result.get("label", "manual_review"), datetime.utcnow().isoformat())
+             adjusted_score, result["label"], datetime.utcnow().isoformat())
         )
         conn.commit()
         conn.close()
